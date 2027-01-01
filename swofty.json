@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "swofty.car-designer",
+  "name": "Car Designer",
+  "version": "0.1.0",
+  "author": "Swofty",
+  "description": "Design your own F1 25 car: parts, livery, steering wheel and driver display.",
+  "repository": "https://github.com/Swofty-Developments/CarDesignerEditorAddon",
+  "license": "MIT",
+  "compat": { "game": "f1_25" },
+  "launcher": {
+    "program": { "windows": "bin/car-designer.exe", "linux": "bin/car-designer" },
+    "sections": [{ "id": "designs", "title": "Car Designer", "icon": "car" }]
+  }
+}
