@@ -1,0 +1,93 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  helper:
+    name: Helper (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            file: car-designer
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            file: car-designer.exe
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target ${{ matrix.target }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
+      - run: cargo test --locked --target ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: helper-${{ matrix.name }}
+          path: target/${{ matrix.target }}/release/${{ matrix.file }}
+          if-no-files-found: error
+
+  package:
+    name: Package
+    needs: helper
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: helper-*
+          merge-multiple: true
+          path: bin
+      - name: Pack the addon
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          id=$(jq -r .id swofty.json)
+          version=$(jq -r --arg run "$RUN" '.version | split(".") | "\(.[0]).\(.[1]).\($run)"' swofty.json)
+          mkdir -p dist/addon
+          jq --arg v "$version" '.version = $v' swofty.json > dist/addon/swofty.json
+          cp -r bin README.md LICENSE dist/addon/
+          chmod 755 dist/addon/bin/*
+          (cd dist/addon && zip -qr "../$id.swoftyaddon" .)
+          unzip -l "dist/$id.swoftyaddon"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon
+          path: dist/*.swoftyaddon
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: addon
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v$(unzip -p ./*.swoftyaddon swofty.json | jq -r .version)
+          gh release create "$tag" ./*.swoftyaddon --target "$GITHUB_SHA" --title "$tag" --generate-notes
